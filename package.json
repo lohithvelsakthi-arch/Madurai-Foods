@@ -1,0 +1,13 @@
+{
+  "name": "madurai-foods-erp",
+  "version": "1.0.0",
+  "description": "Order-to-Audit Manufacturing ERP System for Madurai Foods",
+  "private": true,
+  "scripts": {
+    "start": "node backend/src/server.js",
+    "dev": "node --watch backend/src/server.js",
+    "migrate": "node backend/src/db/migrate.js",
+    "seed": "node backend/src/db/seed.js",
+    "test": "node --test backend/tests/*.test.js"
+  }
+}

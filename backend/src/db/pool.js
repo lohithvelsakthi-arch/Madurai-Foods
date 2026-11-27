@@ -2,14 +2,19 @@
 import sqlite3 from 'sqlite3';
 import path from 'path';
 import dotenv from 'dotenv';
+import { fileURLToPath } from 'url';
 
 dotenv.config();
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = path.dirname(__filename);
+const backendDir = path.resolve(__dirname, '..', '..');
 
 let dbInstance = null;
 
 export async function getPool() {
   if (dbInstance) return dbInstance;
-  const dbPath = path.resolve(process.cwd(), 'erp.db');
+  const dbPath = path.resolve(backendDir, 'erp.db');
   dbInstance = new sqlite3.Database(dbPath, sqlite3.OPEN_READWRITE | sqlite3.OPEN_CREATE);
   // Enable foreign key constraints
   await new Promise((resolve, reject) => {
@@ -54,5 +59,5 @@ export async function withTransaction(callback) {
 }
 
 export function getMigrationSqlPath() {
-  return path.join(process.cwd(), 'src', 'db', 'migrations', '001_init.sql');
+  return path.join(backendDir, 'src', 'db', 'migrations', '001_init.sql');
 }

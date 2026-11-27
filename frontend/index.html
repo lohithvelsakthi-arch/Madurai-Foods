@@ -1,0 +1,1660 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Madurai Foods ERP</title>
+  <!-- Tailwind CSS & Lucide-like icons via CDN -->
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
+  <script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+  <script src="https://unpkg.com/axios/dist/axios.min.js"></script>
+  <style>
+    body { margin: 0; font-family: 'Segoe UI', system-ui, -apple-system, sans-serif; background: #f8fafc; }
+    @media print {
+      body * { visibility: hidden; }
+      #invoice-print-area, #invoice-print-area * { visibility: visible; }
+      #invoice-print-area { position: absolute; left: 0; top: 0; width: 100%; }
+    }
+  </style>
+</head>
+<body>
+  <div id="root">
+    <div style="font-family: 'Segoe UI', system-ui, sans-serif; display: flex; min-height: 100vh; align-items: center; justify-content: center; background: #f8fafc; color: #475569;">
+      <div style="text-align: center; padding: 32px; background: white; border-radius: 24px; box-shadow: 0 10px 25px -5px rgba(0,0,0,0.05); border: 1px solid #e2e8f0; max-width: 400px; width: 90%;">
+        <div style="font-size: 40px; margin-bottom: 12px;">🏭</div>
+        <h2 style="font-size: 22px; font-weight: 800; color: #ea580c; margin: 0 0 6px 0;">Madurai Foods ERP</h2>
+        <p style="font-size: 13px; color: #94a3b8; margin: 0 0 20px 0;">Order-to-Audit Management System</p>
+        <div style="display: inline-block; width: 28px; height: 28px; border: 3px solid #fdba74; border-top-color: #ea580c; border-radius: 50%; animation: spin 0.8s linear infinite;"></div>
+        <p style="font-size: 12px; color: #64748b; margin-top: 16px;">Loading portal application...</p>
+      </div>
+    </div>
+  </div>
+  <style>
+    @keyframes spin { to { transform: rotate(360deg); } }
+  </style>
+  <script>
+    window.addEventListener('error', function(e) {
+      console.error('App runtime error caught:', e);
+      var root = document.getElementById('root');
+      if (root && root.innerHTML.indexOf('Loading portal') !== -1) {
+        root.innerHTML = '<div style="font-family: sans-serif; padding: 40px; text-align: center; color: #dc2626;">' +
+          '<h3>⚠️ Portal Startup Error</h3><p>' + (e.message || 'Error compiling UI script') + '</p>' +
+          '<button onclick="localStorage.clear(); location.reload();" style="padding: 8px 16px; background: #ea580c; color: white; border: none; border-radius: 8px; font-weight: bold; cursor: pointer; margin-top: 12px;">Reset Cache & Reload</button>' +
+          '</div>';
+      }
+    });
+  </script>
+
+  <script type="text/babel">
+    const { useState, useEffect, createContext, useContext } = React;
+    const API = window.location.origin.includes('localhost') || window.location.origin.includes('127.0.0.1') ? window.location.origin : 'http://localhost:4000';
+
+    // ----------------------------------------------------
+    // AUTH CONTEXT & API CLIENT
+    // ----------------------------------------------------
+    const AuthCtx = createContext();
+    function useAuth() { return useContext(AuthCtx); }
+
+    function AuthProvider({ children }) {
+      const [token, setToken] = useState(() => {
+        try { return localStorage.getItem('token'); } catch (e) { return null; }
+      });
+      const [user, setUser] = useState(() => {
+        try {
+          const u = localStorage.getItem('user');
+          return u && u !== 'undefined' ? JSON.parse(u) : null;
+        } catch (e) {
+          try { localStorage.removeItem('user'); } catch (err) {}
+          return null;
+        }
+      });
+      const [toast, setToast] = useState(null);
+
+      const showToast = (message, type = 'success') => {
+        setToast({ message, type });
+        setTimeout(() => setToast(null), 3500);
+      };
+
+      const login = async (email, password) => {
+        const res = await axios.post(`${API}/api/auth/login`, { email, password });
+        const t = res.data.token;
+        const payload = JSON.parse(atob(t.split('.')[1]));
+        localStorage.setItem('token', t);
+        localStorage.setItem('user', JSON.stringify({ email, ...payload }));
+        setToken(t);
+        setUser({ email, ...payload });
+        showToast(`Welcome back, ${email.split('@')[0]}!`);
+      };
+
+      const logout = () => {
+        localStorage.removeItem('token');
+        localStorage.removeItem('user');
+        setToken(null);
+        setUser(null);
+        showToast('Signed out successfully', 'info');
+      };
+
+      const api = axios.create({
+        baseURL: API,
+        headers: token ? { Authorization: `Bearer ${token}` } : {}
+      });
+
+      return (
+        <AuthCtx.Provider value={{ token, user, login, logout, api, showToast, toast }}>
+          {children}
+        </AuthCtx.Provider>
+      );
+    }
+
+    // Helper: format paisa to INR
+    const fmtINR = (paisa) => '₹' + (Number(paisa || 0) / 100).toLocaleString('en-IN', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+
+    // ----------------------------------------------------
+    // TOAST COMPONENT
+    // ----------------------------------------------------
+    function ToastNotification() {
+      const { toast } = useAuth();
+      if (!toast) return null;
+      const bg = toast.type === 'error' ? 'bg-red-600' : toast.type === 'info' ? 'bg-blue-600' : 'bg-emerald-600';
+      return (
+        <div className={`fixed top-5 right-5 z-50 text-white px-5 py-3 rounded-xl shadow-2xl flex items-center gap-3 transition-all transform animate-bounce ${bg}`}>
+          <span>{toast.type === 'error' ? '⚠️' : '✅'}</span>
+          <span className="text-sm font-semibold">{toast.message}</span>
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // LOGIN PAGE
+    // ----------------------------------------------------
+    function LoginPage() {
+      const { login } = useAuth();
+      const [email, setEmail] = useState('owner@maduraifoods.in');
+      const [password, setPassword] = useState('Password@123');
+      const [error, setError] = useState('');
+      const [loading, setLoading] = useState(false);
+
+      const handleLogin = async (e) => {
+        e.preventDefault();
+        setLoading(true);
+        setError('');
+        try {
+          await login(email, password);
+        } catch (err) {
+          setError(err.response?.data?.error || 'Invalid credentials');
+        }
+        setLoading(false);
+      };
+
+      const demoRoles = [
+        { label: '👑 Owner', email: 'owner@maduraifoods.in' },
+        { label: '🏭 Factory Admin', email: 'admin@maduraifoods.in' },
+        { label: '⚙️ Supervisor', email: 'supervisor@maduraifoods.in' },
+        { label: '📊 Auditor', email: 'auditor@maduraifoods.in' },
+        { label: '💼 Salesman A', email: 'salesman.a@maduraifoods.in' }
+      ];
+
+      return (
+        <div className="min-h-screen flex items-center justify-center bg-gradient-to-br from-amber-500 via-orange-600 to-red-700 p-4">
+          <div className="bg-white/95 backdrop-blur rounded-3xl shadow-2xl p-8 w-full max-w-md border border-white/20">
+            <div className="text-center mb-6">
+              <div className="inline-flex p-3 bg-orange-100 rounded-2xl mb-2 text-3xl">🏭</div>
+              <h1 className="text-3xl font-extrabold text-gray-900 tracking-tight">Madurai Foods</h1>
+              <p className="text-sm text-gray-500 mt-1">Order-to-Audit ERP Management System</p>
+            </div>
+            <form onSubmit={handleLogin} className="space-y-4">
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Email Address</label>
+                <input className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-orange-500 outline-none transition"
+                  type="email" required value={email} onChange={e => setEmail(e.target.value)} />
+              </div>
+              <div>
+                <label className="block text-xs font-semibold text-gray-600 uppercase mb-1">Password</label>
+                <input className="w-full border border-gray-300 rounded-xl px-4 py-2.5 text-sm focus:ring-2 focus:ring-orange-500 outline-none transition"
+                  type="password" required value={password} onChange={e => setPassword(e.target.value)} />
+              </div>
+              {error && <p className="text-red-600 text-xs font-medium bg-red-50 p-2.5 rounded-lg border border-red-200">{error}</p>}
+              <button disabled={loading}
+                className="w-full bg-gradient-to-r from-orange-500 to-red-600 hover:from-orange-600 hover:to-red-700 text-white font-bold py-3 rounded-xl shadow-lg transition duration-200 disabled:opacity-50">
+                {loading ? 'Authenticating...' : 'Sign In to Portal'}
+              </button>
+            </form>
+
+            <div className="mt-6 pt-5 border-t border-gray-100">
+              <p className="text-xs text-gray-400 font-medium mb-2 text-center">Quick Switch Demo Account:</p>
+              <div className="flex flex-wrap gap-1.5 justify-center">
+                {demoRoles.map(d => (
+                  <button key={d.email} type="button" onClick={() => setEmail(d.email)}
+                    className="text-xs px-2.5 py-1 bg-gray-100 hover:bg-orange-100 text-gray-700 hover:text-orange-800 rounded-lg transition">
+                    {d.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // DASHBOARD COMPONENT
+    // ----------------------------------------------------
+    function Dashboard({ onNavigate, onOpenNewOrder, onOpenProduction, onOpenStockAdjust }) {
+      const { api } = useAuth();
+      const [data, setData] = useState(null);
+      const [recentOrders, setRecentOrders] = useState([]);
+      const [loading, setLoading] = useState(true);
+
+      const load = () => {
+        Promise.all([
+          api.get('/api/reports/dashboard').catch(() => ({ data: null })),
+          api.get('/api/orders?limit=5').catch(() => ({ data: [] }))
+        ]).then(([rep, ord]) => {
+          setData(rep.data);
+          setRecentOrders(ord.data || []);
+          setLoading(false);
+        });
+      };
+
+      useEffect(load, []);
+
+      if (loading) return <div className="p-8 text-center text-gray-400">Loading live executive metrics...</div>;
+
+      const ord = data?.orders || {};
+      const inv = data?.invoices || {};
+      const prod = data?.production || {};
+      const alerts = data?.low_stock_alerts || [];
+
+      return (
+        <div className="space-y-6">
+          {/* Header & Quick Action Buttons */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Operations Overview</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Real-time status of orders, production batches, and stock ledger</p>
+            </div>
+            <div className="flex flex-wrap gap-2">
+              <button onClick={onOpenNewOrder} className="bg-orange-600 hover:bg-orange-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5">
+                <span>➕</span> New Sales Order
+              </button>
+              <button onClick={onOpenProduction} className="bg-amber-600 hover:bg-amber-700 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5">
+                <span>⚙️</span> Log Production Batch
+              </button>
+              <button onClick={onOpenStockAdjust} className="bg-slate-700 hover:bg-slate-800 text-white text-xs font-semibold px-4 py-2.5 rounded-xl shadow transition flex items-center gap-1.5">
+                <span>📥</span> Stock Inward
+              </button>
+            </div>
+          </div>
+
+          {/* Low Stock Alert Banner */}
+          {alerts.length > 0 && (
+            <div className="bg-amber-50 border-l-4 border-amber-500 p-4 rounded-xl shadow-sm flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3">
+              <div className="flex items-center gap-3">
+                <span className="text-2xl">⚠️</span>
+                <div>
+                  <h4 className="text-sm font-bold text-amber-900">{alerts.length} Items Below Reorder Level!</h4>
+                  <p className="text-xs text-amber-700 mt-0.5">
+                    {alerts.slice(0, 3).map(a => `${a.name} (${a.current_stock} / min ${a.reorder_level} ${a.unit})`).join(', ')}
+                    {alerts.length > 3 ? ` and ${alerts.length - 3} more...` : ''}
+                  </p>
+                </div>
+              </div>
+              <button onClick={() => onNavigate('inventory')} className="text-xs font-bold px-3 py-1.5 bg-amber-200 hover:bg-amber-300 text-amber-900 rounded-lg transition">
+                Restock in Inventory →
+              </button>
+            </div>
+          )}
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+              <div className="flex justify-between items-center text-xs text-gray-500 font-semibold uppercase">
+                <span>Total Invoiced</span>
+                <span className="text-xl">🧾</span>
+              </div>
+              <div className="text-2xl font-black text-gray-900 mt-2">{fmtINR(inv.total_invoiced_paisa)}</div>
+              <div className="text-xs text-emerald-600 font-medium mt-1 flex items-center gap-1">
+                <span>GST Collected:</span> {fmtINR((inv.total_cgst_paisa || 0) + (inv.total_sgst_paisa || 0) + (inv.total_igst_paisa || 0))}
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+              <div className="flex justify-between items-center text-xs text-gray-500 font-semibold uppercase">
+                <span>Total Orders</span>
+                <span className="text-xl">📦</span>
+              </div>
+              <div className="text-2xl font-black text-gray-900 mt-2">{ord.total_orders || 0}</div>
+              <div className="text-xs text-amber-600 font-medium mt-1">
+                {ord.pending_orders || 0} Pending • {ord.invoiced_orders || 0} Invoiced • {ord.dispatched_orders || 0} Dispatched
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+              <div className="flex justify-between items-center text-xs text-gray-500 font-semibold uppercase">
+                <span>Total Production</span>
+                <span className="text-xl">🍘</span>
+              </div>
+              <div className="text-2xl font-black text-gray-900 mt-2">{Number(prod.total_packets_produced || 0).toLocaleString()} <span className="text-xs font-normal text-gray-500">pkts</span></div>
+              <div className="text-xs text-purple-600 font-medium mt-1">
+                Avg Cost: {fmtINR(prod.avg_cost_per_packet_paisa)} / pkt
+              </div>
+            </div>
+
+            <div className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100">
+              <div className="flex justify-between items-center text-xs text-gray-500 font-semibold uppercase">
+                <span>Wastage & Damage</span>
+                <span className="text-xl">🗑️</span>
+              </div>
+              <div className="text-2xl font-black text-gray-900 mt-2">{prod.total_damaged_pouches || 0} <span className="text-xs font-normal text-gray-500">pouches</span></div>
+              <div className="text-xs text-rose-600 font-medium mt-1">
+                {prod.total_wastage_kg || 0} kg scrap dough tracked
+              </div>
+            </div>
+          </div>
+
+          {/* Recent Orders with Quick Actions */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="p-5 border-b border-gray-100 flex justify-between items-center">
+              <div>
+                <h3 className="text-base font-bold text-gray-900">Recent Sales Orders</h3>
+                <p className="text-xs text-gray-400">Latest orders submitted by field salesmen</p>
+              </div>
+              <button onClick={() => onNavigate('orders')} className="text-xs font-semibold text-orange-600 hover:text-orange-700">
+                View All Orders →
+              </button>
+            </div>
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold">
+                  <tr>
+                    <th className="px-5 py-3 text-left">Order #</th>
+                    <th className="px-5 py-3 text-left">Customer</th>
+                    <th className="px-5 py-3 text-right">Amount</th>
+                    <th className="px-5 py-3 text-center">Status</th>
+                    <th className="px-5 py-3 text-left">Salesman</th>
+                    <th className="px-5 py-3 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-gray-700">
+                  {recentOrders.length === 0 && (
+                    <tr><td colSpan="6" className="py-8 text-center text-gray-400">No orders placed yet</td></tr>
+                  )}
+                  {recentOrders.map(o => (
+                    <tr key={o.id} className="hover:bg-gray-50/80 transition">
+                      <td className="px-5 py-3.5 font-mono font-medium text-orange-600">{o.order_number}</td>
+                      <td className="px-5 py-3.5 font-medium">{o.customer_name || 'Customer #' + o.customer_id}</td>
+                      <td className="px-5 py-3.5 text-right font-semibold">{fmtINR((o.subtotal_paisa || 0) + (o.tax_total_paisa || 0))}</td>
+                      <td className="px-5 py-3.5 text-center">
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase ${
+                          o.status === 'SUBMITTED' ? 'bg-amber-100 text-amber-800' :
+                          o.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' :
+                          o.status === 'INVOICED' ? 'bg-purple-100 text-purple-800' :
+                          o.status === 'DISPATCHED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {o.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-gray-500">{o.salesman_name || 'Sales Rep'}</td>
+                      <td className="px-5 py-3.5 text-center">
+                        <button onClick={() => onNavigate('orders')} className="text-xs text-orange-600 hover:text-orange-800 font-medium underline">
+                          Manage
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // ORDERS PAGE & MODALS
+    // ----------------------------------------------------
+    function OrdersPage({ initialShowCreate = false, onCloseCreate }) {
+      const { api, showToast } = useAuth();
+      const [orders, setOrders] = useState([]);
+      const [customers, setCustomers] = useState([]);
+      const [products, setProducts] = useState([]);
+      const [filterStatus, setFilterStatus] = useState('ALL');
+      const [search, setSearch] = useState('');
+      const [showCreate, setShowCreate] = useState(initialShowCreate);
+      const [selectedOrder, setSelectedOrder] = useState(null);
+
+      // Create Order Form State
+      const [form, setForm] = useState({
+        customer_id: '',
+        items: [{ product_variant_id: '', quantity: 1, unit_price_paisa: 5000 }]
+      });
+
+      const load = () => {
+        api.get('/api/orders').then(r => setOrders(r.data)).catch(() => {});
+        api.get('/api/customers').then(r => setCustomers(r.data)).catch(() => {});
+        api.get('/api/products').then(r => setProducts(r.data)).catch(() => {});
+      };
+
+      useEffect(() => { load(); }, []);
+
+      const viewOrderDetails = async (id) => {
+        try {
+          const res = await api.get(`/api/orders/${id}`);
+          setSelectedOrder(res.data);
+        } catch (err) {
+          showToast('Failed to load order details', 'error');
+        }
+      };
+
+      const updateStatus = async (id, status) => {
+        try {
+          await api.patch(`/api/orders/${id}/status`, { status });
+          showToast(`Order status updated to ${status}`);
+          load();
+          if (selectedOrder && selectedOrder.id === id) {
+            viewOrderDetails(id);
+          }
+        } catch (err) {
+          showToast(err.response?.data?.error || 'Failed to update status', 'error');
+        }
+      };
+
+      const generateInvoice = async (orderId) => {
+        try {
+          const res = await api.post('/api/invoices/create-from-order', { sales_order_id: orderId });
+          showToast(`Invoice ${res.data.invoice_number} created successfully!`);
+          load();
+          if (selectedOrder) viewOrderDetails(orderId);
+        } catch (err) {
+          showToast(err.response?.data?.error || 'Invoice generation failed', 'error');
+        }
+      };
+
+      const handleCreateSubmit = async (e) => {
+        e.preventDefault();
+        try {
+          await api.post('/api/orders', {
+            customer_id: Number(form.customer_id),
+            items: form.items.map(i => ({
+              product_variant_id: Number(i.product_variant_id),
+              quantity: Number(i.quantity),
+              unit_price_paisa: Number(i.unit_price_paisa)
+            }))
+          });
+          showToast('Sales order submitted successfully!');
+          setShowCreate(false);
+          setForm({ customer_id: '', items: [{ product_variant_id: '', quantity: 1, unit_price_paisa: 5000 }] });
+          load();
+        } catch (err) {
+          showToast(err.response?.data?.error || 'Failed to submit order', 'error');
+        }
+      };
+
+      // Filtered orders
+      const filtered = orders.filter(o => {
+        const matchesStatus = filterStatus === 'ALL' || o.status === filterStatus;
+        const matchesSearch = !search ||
+          (o.order_number || '').toLowerCase().includes(search.toLowerCase()) ||
+          (o.customer_name || '').toLowerCase().includes(search.toLowerCase());
+        return matchesStatus && matchesSearch;
+      });
+
+      return (
+        <div className="space-y-6">
+          {/* Top Bar */}
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Sales Orders</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Track field bookings, verify customer credit, approve & generate invoices</p>
+            </div>
+            <button onClick={() => setShowCreate(true)}
+              className="bg-orange-600 hover:bg-orange-700 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-2">
+              <span>➕</span> Book New Order
+            </button>
+          </div>
+
+          {/* Filter & Search Bar */}
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100 flex flex-col md:flex-row gap-3 justify-between items-center">
+            {/* Status Pills */}
+            <div className="flex flex-wrap gap-1.5 w-full md:w-auto">
+              {['ALL', 'SUBMITTED', 'APPROVED', 'INVOICED', 'DISPATCHED', 'REJECTED'].map(st => (
+                <button key={st} onClick={() => setFilterStatus(st)}
+                  className={`text-xs px-3 py-1.5 rounded-lg font-semibold transition ${
+                    filterStatus === st ? 'bg-orange-600 text-white shadow-sm' : 'bg-gray-100 hover:bg-gray-200 text-gray-700'
+                  }`}>
+                  {st === 'ALL' ? 'All Orders' : st}
+                </button>
+              ))}
+            </div>
+            {/* Search input */}
+            <div className="w-full md:w-72">
+              <input type="text" placeholder="Search order # or customer..."
+                className="w-full text-xs px-3.5 py-2 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-orange-500"
+                value={search} onChange={e => setSearch(e.target.value)} />
+            </div>
+          </div>
+
+          {/* Orders Table */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                  <tr>
+                    <th className="px-5 py-3.5 text-left">Order #</th>
+                    <th className="px-5 py-3.5 text-left">Customer</th>
+                    <th className="px-5 py-3.5 text-left">State</th>
+                    <th className="px-5 py-3.5 text-right">Subtotal</th>
+                    <th className="px-5 py-3.5 text-right">GST (5%)</th>
+                    <th className="px-5 py-3.5 text-right">Grand Total</th>
+                    <th className="px-5 py-3.5 text-center">Status</th>
+                    <th className="px-5 py-3.5 text-center">Actions</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-gray-700">
+                  {filtered.length === 0 && (
+                    <tr><td colSpan="8" className="py-12 text-center text-gray-400">No matching orders found</td></tr>
+                  )}
+                  {filtered.map(o => (
+                    <tr key={o.id} className="hover:bg-gray-50/70 transition">
+                      <td className="px-5 py-3.5 font-mono font-medium text-orange-600 cursor-pointer" onClick={() => viewOrderDetails(o.id)}>
+                        {o.order_number}
+                      </td>
+                      <td className="px-5 py-3.5 font-medium">{o.customer_name}</td>
+                      <td className="px-5 py-3.5 text-gray-500">{o.customer_state || 'Tamil Nadu'}</td>
+                      <td className="px-5 py-3.5 text-right">{fmtINR(o.subtotal_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right text-gray-500">{fmtINR(o.tax_total_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right font-bold text-gray-900">{fmtINR((o.subtotal_paisa || 0) + (o.tax_total_paisa || 0))}</td>
+                      <td className="px-5 py-3.5 text-center">
+                        <span className={`px-2.5 py-1 rounded-full text-[10px] font-bold tracking-wider uppercase ${
+                          o.status === 'SUBMITTED' ? 'bg-amber-100 text-amber-800' :
+                          o.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' :
+                          o.status === 'INVOICED' ? 'bg-purple-100 text-purple-800' :
+                          o.status === 'DISPATCHED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                        }`}>
+                          {o.status}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-center">
+                        <div className="flex items-center justify-center gap-1.5">
+                          <button onClick={() => viewOrderDetails(o.id)}
+                            className="px-2.5 py-1 bg-gray-100 hover:bg-gray-200 text-gray-700 font-medium rounded-lg transition text-[11px]">
+                            Details
+                          </button>
+                          {o.status === 'SUBMITTED' && (
+                            <button onClick={() => updateStatus(o.id, 'APPROVED')}
+                              className="px-2.5 py-1 bg-emerald-500 hover:bg-emerald-600 text-white font-medium rounded-lg transition text-[11px]">
+                              Approve
+                            </button>
+                          )}
+                          {o.status === 'APPROVED' && (
+                            <button onClick={() => generateInvoice(o.id)}
+                              className="px-2.5 py-1 bg-purple-600 hover:bg-purple-700 text-white font-medium rounded-lg transition text-[11px]">
+                              Invoice
+                            </button>
+                          )}
+                          {o.status === 'INVOICED' && (
+                            <button onClick={() => updateStatus(o.id, 'DISPATCHED')}
+                              className="px-2.5 py-1 bg-blue-600 hover:bg-blue-700 text-white font-medium rounded-lg transition text-[11px]">
+                              Dispatch
+                            </button>
+                          )}
+                        </div>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* CREATE ORDER MODAL */}
+          {showCreate && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-5 pb-3 border-b border-gray-100">
+                  <h3 className="text-lg font-bold text-gray-900">Create New Sales Order</h3>
+                  <button onClick={() => setShowCreate(false)} className="text-gray-400 hover:text-gray-600 text-xl font-bold">×</button>
+                </div>
+                <form onSubmit={handleCreateSubmit} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Select Customer</label>
+                    <select required className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:ring-2 focus:ring-orange-500"
+                      value={form.customer_id} onChange={e => setForm({...form, customer_id: e.target.value})}>
+                      <option value="">Choose retailer / distributor...</option>
+                      {customers.map(c => (
+                        <option key={c.id} value={c.id}>
+                          {c.code} - {c.name} ({c.state}) [Limit: {fmtINR(c.credit_limit_paisa)}]
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="space-y-2">
+                    <label className="block text-xs font-semibold text-gray-600">Order Items (Packets)</label>
+                    {form.items.map((item, idx) => (
+                      <div key={idx} className="flex gap-2 items-center bg-gray-50 p-3 rounded-xl border border-gray-200">
+                        <select required className="flex-1 border border-gray-300 rounded-lg px-2.5 py-1.5 text-xs"
+                          value={item.product_variant_id}
+                          onChange={e => {
+                            const pId = e.target.value;
+                            const prod = products.find(p => String(p.id) === String(pId));
+                            const items = [...form.items];
+                            items[idx].product_variant_id = pId;
+                            if (prod) items[idx].unit_price_paisa = prod.selling_price_paisa;
+                            setForm({...form, items});
+                          }}>
+                          <option value="">Select product SKU...</option>
+                          {products.map(p => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.sku}) - {fmtINR(p.selling_price_paisa)}
+                            </option>
+                          ))}
+                        </select>
+                        <input type="number" min="1" required placeholder="Qty" className="w-20 border border-gray-300 rounded-lg px-2 py-1.5 text-xs"
+                          value={item.quantity}
+                          onChange={e => {
+                            const items = [...form.items];
+                            items[idx].quantity = e.target.value;
+                            setForm({...form, items});
+                          }} />
+                        <span className="text-xs text-gray-500 w-24 text-right font-medium">
+                          {fmtINR(item.quantity * item.unit_price_paisa)}
+                        </span>
+                        {form.items.length > 1 && (
+                          <button type="button" onClick={() => {
+                            setForm({...form, items: form.items.filter((_, i) => i !== idx)});
+                          }} className="text-red-500 hover:text-red-700 font-bold px-1.5">×</button>
+                        )}
+                      </div>
+                    ))}
+                    <button type="button" onClick={() => {
+                      setForm({...form, items: [...form.items, { product_variant_id: '', quantity: 1, unit_price_paisa: 5000 }]});
+                    }} className="text-xs font-semibold text-orange-600 hover:text-orange-700 mt-1">
+                      + Add Another Line Item
+                    </button>
+                  </div>
+
+                  {/* Summary preview */}
+                  <div className="bg-orange-50 p-4 rounded-xl border border-orange-200 text-xs space-y-1">
+                    <div className="flex justify-between text-gray-600">
+                      <span>Subtotal:</span>
+                      <span className="font-semibold">{fmtINR(form.items.reduce((acc, i) => acc + (i.quantity * i.unit_price_paisa), 0))}</span>
+                    </div>
+                    <div className="flex justify-between text-gray-600">
+                      <span>Estimated GST (5%):</span>
+                      <span className="font-semibold">{fmtINR(form.items.reduce((acc, i) => acc + (i.quantity * i.unit_price_paisa * 0.05), 0))}</span>
+                    </div>
+                    <div className="flex justify-between text-sm font-bold text-orange-950 pt-2 border-t border-orange-200">
+                      <span>Grand Total:</span>
+                      <span>{fmtINR(form.items.reduce((acc, i) => acc + (i.quantity * i.unit_price_paisa * 1.05), 0))}</span>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3">
+                    <button type="button" onClick={() => setShowCreate(false)} className="px-4 py-2 border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100">
+                      Cancel
+                    </button>
+                    <button type="submit" className="px-5 py-2 bg-orange-600 hover:bg-orange-700 text-white rounded-xl text-xs font-bold shadow">
+                      Place Order
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+
+          {/* ORDER DETAILS MODAL */}
+          {selectedOrder && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-start mb-4 pb-3 border-b border-gray-100">
+                  <div>
+                    <div className="flex items-center gap-2">
+                      <h3 className="text-lg font-bold text-gray-900">{selectedOrder.order_number}</h3>
+                      <span className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold uppercase ${
+                        selectedOrder.status === 'SUBMITTED' ? 'bg-amber-100 text-amber-800' :
+                        selectedOrder.status === 'APPROVED' ? 'bg-blue-100 text-blue-800' :
+                        selectedOrder.status === 'INVOICED' ? 'bg-purple-100 text-purple-800' :
+                        selectedOrder.status === 'DISPATCHED' ? 'bg-emerald-100 text-emerald-800' : 'bg-rose-100 text-rose-800'
+                      }`}>
+                        {selectedOrder.status}
+                      </span>
+                    </div>
+                    <p className="text-xs text-gray-500 mt-1">Booked on {selectedOrder.order_date || 'Today'} by {selectedOrder.salesman_name || 'Sales Rep'}</p>
+                  </div>
+                  <button onClick={() => setSelectedOrder(null)} className="text-gray-400 hover:text-gray-600 text-xl font-bold">×</button>
+                </div>
+
+                {/* Customer Details Box */}
+                <div className="bg-gray-50 p-4 rounded-xl border border-gray-200 text-xs mb-4 grid grid-cols-2 gap-3">
+                  <div>
+                    <span className="text-gray-400 block font-semibold uppercase text-[10px]">Customer / Buyer</span>
+                    <span className="font-bold text-gray-900">{selectedOrder.customer_name}</span>
+                    <span className="block text-gray-600 mt-0.5">{selectedOrder.customer_address}</span>
+                  </div>
+                  <div>
+                    <span className="text-gray-400 block font-semibold uppercase text-[10px]">Tax & Contact</span>
+                    <span className="font-mono text-gray-800">GSTIN: {selectedOrder.customer_gstin || 'Unregistered'}</span>
+                    <span className="block text-gray-600 mt-0.5">Phone: {selectedOrder.customer_phone || 'N/A'}</span>
+                    <span className="block text-gray-600">State: {selectedOrder.customer_state}</span>
+                  </div>
+                </div>
+
+                {/* Items Table */}
+                <table className="w-full text-xs mb-4">
+                  <thead className="bg-gray-100 text-gray-600 font-semibold">
+                    <tr>
+                      <th className="px-3 py-2 text-left">SKU</th>
+                      <th className="px-3 py-2 text-left">Product Name</th>
+                      <th className="px-3 py-2 text-right">Unit Price</th>
+                      <th className="px-3 py-2 text-right">Qty</th>
+                      <th className="px-3 py-2 text-right">Total</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-gray-700">
+                    {(selectedOrder.items || []).map(it => (
+                      <tr key={it.id}>
+                        <td className="px-3 py-2 font-mono text-gray-500">{it.sku}</td>
+                        <td className="px-3 py-2 font-medium">{it.variant_name}</td>
+                        <td className="px-3 py-2 text-right">{fmtINR(it.unit_price_paisa)}</td>
+                        <td className="px-3 py-2 text-right font-bold">{it.quantity}</td>
+                        <td className="px-3 py-2 text-right font-semibold">{fmtINR(it.total_price_paisa)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                  <tfoot className="border-t-2 border-gray-200 font-semibold">
+                    <tr>
+                      <td colSpan="4" className="px-3 py-2 text-right">Subtotal:</td>
+                      <td className="px-3 py-2 text-right">{fmtINR(selectedOrder.subtotal_paisa)}</td>
+                    </tr>
+                    <tr>
+                      <td colSpan="4" className="px-3 py-1 text-right text-gray-500">GST (5%):</td>
+                      <td className="px-3 py-1 text-right text-gray-500">{fmtINR(selectedOrder.tax_total_paisa)}</td>
+                    </tr>
+                    <tr className="text-sm font-bold text-gray-900">
+                      <td colSpan="4" className="px-3 py-2 text-right">Grand Total:</td>
+                      <td className="px-3 py-2 text-right text-orange-600">{fmtINR((selectedOrder.subtotal_paisa || 0) + (selectedOrder.tax_total_paisa || 0))}</td>
+                    </tr>
+                  </tfoot>
+                </table>
+
+                {/* Lifecycle Action Bar */}
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-3 border-t border-gray-100">
+                  <div className="flex gap-2">
+                    {selectedOrder.status === 'SUBMITTED' && (
+                      <>
+                        <button onClick={() => updateStatus(selectedOrder.id, 'APPROVED')}
+                          className="px-4 py-2 bg-emerald-600 hover:bg-emerald-700 text-white font-bold text-xs rounded-xl shadow">
+                          ✅ Approve Order
+                        </button>
+                        <button onClick={() => updateStatus(selectedOrder.id, 'REJECTED')}
+                          className="px-4 py-2 bg-rose-600 hover:bg-rose-700 text-white font-bold text-xs rounded-xl shadow">
+                          ❌ Reject
+                        </button>
+                      </>
+                    )}
+                    {selectedOrder.status === 'APPROVED' && (
+                      <button onClick={() => generateInvoice(selectedOrder.id)}
+                        className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white font-bold text-xs rounded-xl shadow flex items-center gap-1.5">
+                        <span>🧾</span> Generate GST Tax Invoice
+                      </button>
+                    )}
+                    {selectedOrder.status === 'INVOICED' && (
+                      <button onClick={() => updateStatus(selectedOrder.id, 'DISPATCHED')}
+                        className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white font-bold text-xs rounded-xl shadow flex items-center gap-1.5">
+                        <span>🚚</span> Mark Order as Dispatched
+                      </button>
+                    )}
+                  </div>
+                  <button onClick={() => setSelectedOrder(null)} className="px-4 py-2 border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100">
+                    Close
+                  </button>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // PRODUCTION RUNS & BATCH LOGGING
+    // ----------------------------------------------------
+    function ProductionPage({ initialShowLog = false, onCloseLog }) {
+      const { api, showToast } = useAuth();
+      const [runs, setRuns] = useState([]);
+      const [boms, setBoms] = useState([]);
+      const [showLogModal, setShowLogModal] = useState(initialShowLog);
+
+      // Form state
+      const [form, setForm] = useState({
+        bom_id: '',
+        expected_output_qty: 200,
+        actual_good_qty: 195,
+        damaged_packaging_qty: 5,
+        wastage_qty: 0.5,
+        labour_cost: 500,
+        overhead_cost: 300,
+        notes: ''
+      });
+
+      const load = () => {
+        api.get('/api/production').then(r => setRuns(r.data)).catch(() => {});
+        api.get('/api/production/boms').then(r => setBoms(r.data)).catch(() => {});
+      };
+
+      useEffect(() => { load(); }, []);
+
+      const activeBom = boms.find(b => String(b.id) === String(form.bom_id));
+
+      const handleBatchSubmit = async (e) => {
+        e.preventDefault();
+        if (!activeBom) return showToast('Please select a Bill of Materials', 'error');
+
+        try {
+          await api.post('/api/production', {
+            product_variant_id: activeBom.product_variant_id,
+            bom_id: activeBom.id,
+            expected_output_qty: Number(form.expected_output_qty),
+            actual_good_qty: Number(form.actual_good_qty),
+            damaged_packaging_qty: Number(form.damaged_packaging_qty),
+            wastage_qty: Number(form.wastage_qty),
+            labour_cost_paisa: Math.round(Number(form.labour_cost) * 100),
+            overhead_cost_paisa: Math.round(Number(form.overhead_cost) * 100),
+            notes: form.notes
+          });
+          showToast('Batch logged! Inventory and finished goods updated.');
+          setShowLogModal(false);
+          load();
+        } catch (err) {
+          showToast(err.response?.data?.error || 'Failed to log batch', 'error');
+        }
+      };
+
+      // Live variance calculation
+      const yieldVariance = form.expected_output_qty > 0
+        ? (((form.actual_good_qty - form.expected_output_qty) / form.expected_output_qty) * 100).toFixed(2)
+        : 0;
+
+      return (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Production & Batch Costing</h2>
+              <p className="text-xs text-gray-500 mt-0.5">BOM execution, yield variances, packaging damage & unit costing down to the paisa</p>
+            </div>
+            <button onClick={() => setShowLogModal(true)}
+              className="bg-amber-600 hover:bg-amber-700 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-2">
+              <span>⚙️</span> Log New Production Batch
+            </button>
+          </div>
+
+          {/* Production History Table */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                  <tr>
+                    <th className="px-5 py-3.5 text-left">Run #</th>
+                    <th className="px-5 py-3.5 text-left">Product / SKU</th>
+                    <th className="px-5 py-3.5 text-right">Expected</th>
+                    <th className="px-5 py-3.5 text-right">Actual Good</th>
+                    <th className="px-5 py-3.5 text-right">Damaged Pkg</th>
+                    <th className="px-5 py-3.5 text-right">Yield Variance</th>
+                    <th className="px-5 py-3.5 text-right">Total Cost</th>
+                    <th className="px-5 py-3.5 text-right">Cost / Pkt</th>
+                    <th className="px-5 py-3.5 text-center">Status</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-gray-700">
+                  {runs.length === 0 && (
+                    <tr><td colSpan="9" className="py-12 text-center text-gray-400">No production runs recorded yet</td></tr>
+                  )}
+                  {runs.map(r => (
+                    <tr key={r.id} className="hover:bg-gray-50/70 transition">
+                      <td className="px-5 py-3.5 font-mono font-medium text-amber-700">{r.run_number}</td>
+                      <td className="px-5 py-3.5 font-medium">{r.variant_name} ({r.sku})</td>
+                      <td className="px-5 py-3.5 text-right font-medium text-gray-500">{r.expected_output_qty}</td>
+                      <td className="px-5 py-3.5 text-right font-bold text-gray-900">{r.actual_good_qty}</td>
+                      <td className="px-5 py-3.5 text-right text-rose-600">{r.damaged_packaging_qty}</td>
+                      <td className={`px-5 py-3.5 text-right font-bold ${Number(r.yield_variance_percent) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {r.yield_variance_percent}%
+                      </td>
+                      <td className="px-5 py-3.5 text-right font-semibold">{fmtINR(r.total_cost_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right font-bold text-orange-600">{fmtINR(r.cost_per_packet_paisa)}</td>
+                      <td className="px-5 py-3.5 text-center">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                          {r.status || 'COMPLETED'}
+                        </span>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* LOG PRODUCTION MODAL */}
+          {showLogModal && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-2xl p-6 max-h-[90vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-4 pb-3 border-b border-gray-100">
+                  <h3 className="text-lg font-bold text-gray-900">Log Factory Production Batch</h3>
+                  <button onClick={() => setShowLogModal(false)} className="text-gray-400 hover:text-gray-600 text-xl font-bold">×</button>
+                </div>
+
+                <form onSubmit={handleBatchSubmit} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Select BOM / Recipe</label>
+                    <select required className="w-full border border-gray-300 rounded-xl px-3.5 py-2.5 text-xs outline-none focus:ring-2 focus:ring-amber-500"
+                      value={form.bom_id}
+                      onChange={e => {
+                        const bId = e.target.value;
+                        const b = boms.find(x => String(x.id) === String(bId));
+                        setForm({
+                          ...form,
+                          bom_id: bId,
+                          expected_output_qty: b ? b.expected_output_qty : 200,
+                          actual_good_qty: b ? b.expected_output_qty : 200
+                        });
+                      }}>
+                      <option value="">Select recipe / BOM...</option>
+                      {boms.map(b => (
+                        <option key={b.id} value={b.id}>
+                          {b.variant_name} ({b.expected_output_qty} {b.output_unit} standard batch)
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  {/* Recipe Ingredients Preview */}
+                  {activeBom && (
+                    <div className="bg-amber-50/70 p-3.5 rounded-xl border border-amber-200">
+                      <span className="text-[11px] font-bold text-amber-900 uppercase block mb-1.5">Standard Recipe Components:</span>
+                      <div className="grid grid-cols-2 gap-2 text-xs text-amber-950">
+                        {(activeBom.items || []).map((it, i) => (
+                          <div key={i} className="flex justify-between border-b border-amber-200/50 pb-1">
+                            <span>{it.material_name}</span>
+                            <span className="font-semibold">{it.quantity} {it.material_unit}</span>
+                          </div>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Expected Output (Pkts)</label>
+                      <input type="number" required min="1" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                        value={form.expected_output_qty} onChange={e => setForm({...form, expected_output_qty: e.target.value})} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Actual Good Packets</label>
+                      <input type="number" required min="1" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold text-emerald-700"
+                        value={form.actual_good_qty} onChange={e => setForm({...form, actual_good_qty: e.target.value})} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Damaged Pouches (units)</label>
+                      <input type="number" min="0" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs text-rose-600 font-bold"
+                        value={form.damaged_packaging_qty} onChange={e => setForm({...form, damaged_packaging_qty: e.target.value})} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Dough Scrap / Wastage (kg)</label>
+                      <input type="number" step="0.1" min="0" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                        value={form.wastage_qty} onChange={e => setForm({...form, wastage_qty: e.target.value})} />
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Direct Labour Cost (₹)</label>
+                      <input type="number" min="0" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                        value={form.labour_cost} onChange={e => setForm({...form, labour_cost: e.target.value})} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Factory Overheads (₹)</label>
+                      <input type="number" min="0" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                        value={form.overhead_cost} onChange={e => setForm({...form, overhead_cost: e.target.value})} />
+                    </div>
+                  </div>
+
+                  {/* Calculated summary */}
+                  <div className="bg-gray-100 p-3.5 rounded-xl border border-gray-200 text-xs flex justify-between items-center">
+                    <div>
+                      <span className="text-gray-500 block">Yield Variance:</span>
+                      <span className={`font-black text-sm ${Number(yieldVariance) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                        {yieldVariance}%
+                      </span>
+                    </div>
+                    <div className="text-right">
+                      <span className="text-gray-500 block">Inventory Impact:</span>
+                      <span className="font-semibold text-gray-800">Auto-deducts materials & adds {form.actual_good_qty} pkts</span>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3">
+                    <button type="button" onClick={() => setShowLogModal(false)} className="px-4 py-2 border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100">
+                      Cancel
+                    </button>
+                    <button type="submit" className="px-5 py-2 bg-amber-600 hover:bg-amber-700 text-white rounded-xl text-xs font-bold shadow">
+                      Log Batch & Update Stock
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // INVOICES PAGE (GST TAX INVOICE & PRINT VIEW)
+    // ----------------------------------------------------
+    function InvoicesPage() {
+      const { api, showToast } = useAuth();
+      const [invoices, setInvoices] = useState([]);
+      const [selectedInv, setSelectedInv] = useState(null);
+
+      const load = () => {
+        api.get('/api/invoices').then(r => setInvoices(r.data)).catch(() => {});
+      };
+
+      useEffect(load, []);
+
+      const viewInvoice = async (id) => {
+        try {
+          const res = await api.get(`/api/invoices/${id}`);
+          setSelectedInv(res.data);
+        } catch (err) {
+          showToast('Failed to fetch invoice details', 'error');
+        }
+      };
+
+      return (
+        <div className="space-y-6">
+          <div className="flex justify-between items-center">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">GST Tax Invoices</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Compliant B2B tax invoices with CGST/SGST/IGST breakdown and HSN 19059020</p>
+            </div>
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                  <tr>
+                    <th className="px-5 py-3.5 text-left">Invoice #</th>
+                    <th className="px-5 py-3.5 text-left">Order #</th>
+                    <th className="px-5 py-3.5 text-left">Customer</th>
+                    <th className="px-5 py-3.5 text-left">Place of Supply</th>
+                    <th className="px-5 py-3.5 text-right">Taxable Value</th>
+                    <th className="px-5 py-3.5 text-right">CGST</th>
+                    <th className="px-5 py-3.5 text-right">SGST</th>
+                    <th className="px-5 py-3.5 text-right">IGST</th>
+                    <th className="px-5 py-3.5 text-right">Grand Total</th>
+                    <th className="px-5 py-3.5 text-center">Action</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-gray-700">
+                  {invoices.length === 0 && (
+                    <tr><td colSpan="10" className="py-12 text-center text-gray-400">No invoices generated yet. Approve an order and click 'Invoice' to create one.</td></tr>
+                  )}
+                  {invoices.map(inv => (
+                    <tr key={inv.id} className="hover:bg-gray-50/70 transition">
+                      <td className="px-5 py-3.5 font-mono font-bold text-purple-700">{inv.invoice_number}</td>
+                      <td className="px-5 py-3.5 font-mono text-gray-500">{inv.order_number}</td>
+                      <td className="px-5 py-3.5 font-medium">{inv.customer_name}</td>
+                      <td className="px-5 py-3.5 text-gray-500">{inv.customer_state}</td>
+                      <td className="px-5 py-3.5 text-right">{fmtINR(inv.taxable_value_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right text-gray-500">{fmtINR(inv.cgst_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right text-gray-500">{fmtINR(inv.sgst_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right text-gray-500">{fmtINR(inv.igst_paisa)}</td>
+                      <td className="px-5 py-3.5 text-right font-black text-gray-900">{fmtINR(inv.total_amount_paisa)}</td>
+                      <td className="px-5 py-3.5 text-center">
+                        <button onClick={() => viewInvoice(inv.id)}
+                          className="px-3 py-1 bg-purple-50 hover:bg-purple-100 text-purple-800 font-semibold rounded-lg transition text-[11px]">
+                          View & Print
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* PRINTABLE GST INVOICE MODAL */}
+          {selectedInv && (
+            <div className="fixed inset-0 z-50 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-3xl p-8 max-h-[95vh] overflow-y-auto">
+                <div className="flex justify-between items-center mb-6 pb-4 border-b border-gray-200">
+                  <span className="text-xs font-bold text-gray-400 uppercase tracking-widest">Official GST Tax Invoice</span>
+                  <div className="flex gap-2">
+                    <button onClick={() => window.print()} className="px-4 py-1.5 bg-gray-900 hover:bg-black text-white text-xs font-bold rounded-xl shadow transition">
+                      🖨️ Print Invoice
+                    </button>
+                    <button onClick={() => setSelectedInv(null)} className="text-gray-400 hover:text-gray-600 text-2xl font-bold leading-none px-2">×</button>
+                  </div>
+                </div>
+
+                {/* Printable Invoice Area */}
+                <div id="invoice-print-area" className="border border-gray-300 p-6 rounded-2xl bg-white space-y-6 text-gray-900">
+                  {/* Seller & Invoice Meta */}
+                  <div className="flex justify-between items-start pb-5 border-b-2 border-gray-800">
+                    <div>
+                      <h1 className="text-2xl font-black text-orange-600">MADURAI FOODS PVT LTD</h1>
+                      <p className="text-xs text-gray-600 mt-1">14 Kappalur Industrial Estate, Madurai, Tamil Nadu - 625008</p>
+                      <p className="text-xs font-mono font-bold mt-1">GSTIN: 33AABCM1234F1Z9</p>
+                      <p className="text-xs text-gray-500">State: Tamil Nadu (Code: 33)</p>
+                    </div>
+                    <div className="text-right">
+                      <div className="inline-block bg-orange-100 text-orange-900 font-extrabold text-xs px-3 py-1 rounded-lg uppercase tracking-wider mb-2">
+                        TAX INVOICE
+                      </div>
+                      <p className="text-sm font-mono font-bold text-gray-900">Invoice: {selectedInv.invoice_number}</p>
+                      <p className="text-xs text-gray-500 mt-0.5">Date: {selectedInv.invoice_date || 'Today'}</p>
+                      <p className="text-xs text-gray-500">Order Ref: {selectedInv.order_number}</p>
+                    </div>
+                  </div>
+
+                  {/* Buyer Details */}
+                  <div className="grid grid-cols-2 gap-4 text-xs bg-gray-50 p-4 rounded-xl border border-gray-200">
+                    <div>
+                      <span className="text-gray-400 uppercase text-[10px] font-bold block">Details of Receiver (Billed To):</span>
+                      <p className="text-sm font-bold text-gray-900 mt-1">{selectedInv.customer_name}</p>
+                      <p className="text-gray-600 mt-0.5">{selectedInv.customer_address}</p>
+                      <p className="font-mono font-bold text-gray-800 mt-1">GSTIN: {selectedInv.customer_gstin || 'Unregistered'}</p>
+                    </div>
+                    <div>
+                      <span className="text-gray-400 uppercase text-[10px] font-bold block">Shipping / Delivery Details:</span>
+                      <p className="text-gray-700 mt-1">Place of Supply: <span className="font-bold">{selectedInv.customer_state}</span></p>
+                      <p className="text-gray-700">Phone: {selectedInv.customer_phone || 'N/A'}</p>
+                      <p className="text-gray-700">Reverse Charge: <span className="font-bold">No</span></p>
+                    </div>
+                  </div>
+
+                  {/* Line items table */}
+                  <table className="w-full text-xs">
+                    <thead className="bg-gray-100 text-gray-700 font-bold border-y border-gray-300">
+                      <tr>
+                        <th className="py-2 px-3 text-left">#</th>
+                        <th className="py-2 px-3 text-left">Description of Goods</th>
+                        <th className="py-2 px-3 text-center">HSN Code</th>
+                        <th className="py-2 px-3 text-right">Qty</th>
+                        <th className="py-2 px-3 text-right">Rate</th>
+                        <th className="py-2 px-3 text-right">Taxable Value</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-gray-200">
+                      {(selectedInv.items || []).map((it, idx) => (
+                        <tr key={it.id}>
+                          <td className="py-2 px-3">{idx + 1}</td>
+                          <td className="py-2 px-3 font-medium">{it.variant_name} ({it.sku})</td>
+                          <td className="py-2 px-3 text-center font-mono">{it.hsn_code || '19059020'}</td>
+                          <td className="py-2 px-3 text-right font-bold">{it.quantity}</td>
+                          <td className="py-2 px-3 text-right">{fmtINR(it.unit_price_paisa)}</td>
+                          <td className="py-2 px-3 text-right font-semibold">{fmtINR(it.total_price_paisa)}</td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+
+                  {/* Tax summary breakdown */}
+                  <div className="border-t-2 border-gray-300 pt-3 flex justify-between items-start text-xs">
+                    <div className="w-1/2 space-y-1 text-gray-600 text-[11px]">
+                      <p className="font-bold text-gray-900">Declaration:</p>
+                      <p>We declare that this invoice shows the actual price of the goods described and that all particulars are true and correct.</p>
+                    </div>
+                    <div className="w-1/2 max-w-xs space-y-1.5 text-right">
+                      <div className="flex justify-between text-gray-600">
+                        <span>Total Taxable Amount:</span>
+                        <span className="font-bold">{fmtINR(selectedInv.taxable_value_paisa)}</span>
+                      </div>
+                      {selectedInv.cgst_paisa > 0 && (
+                        <>
+                          <div className="flex justify-between text-gray-600">
+                            <span>Central GST (CGST 2.5%):</span>
+                            <span>{fmtINR(selectedInv.cgst_paisa)}</span>
+                          </div>
+                          <div className="flex justify-between text-gray-600">
+                            <span>State GST (SGST 2.5%):</span>
+                            <span>{fmtINR(selectedInv.sgst_paisa)}</span>
+                          </div>
+                        </>
+                      )}
+                      {selectedInv.igst_paisa > 0 && (
+                        <div className="flex justify-between text-gray-600">
+                          <span>Integrated GST (IGST 5.0%):</span>
+                          <span>{fmtINR(selectedInv.igst_paisa)}</span>
+                        </div>
+                      )}
+                      <div className="flex justify-between text-base font-black text-gray-900 pt-2 border-t-2 border-gray-800">
+                        <span>Invoice Total:</span>
+                        <span className="text-orange-600">{fmtINR(selectedInv.total_amount_paisa)}</span>
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="pt-8 border-t border-gray-200 flex justify-between items-end text-xs text-gray-500">
+                    <p>Computer generated invoice • No physical signature required</p>
+                    <div className="text-center font-bold text-gray-800 border-t border-gray-400 pt-2 w-48">
+                      For Madurai Foods Pvt Ltd<br/>
+                      <span className="text-[10px] text-gray-400 font-normal">Authorized Signatory</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // INVENTORY MANAGEMENT & LEDGER
+    // ----------------------------------------------------
+    function InventoryPage({ initialShowAdjust = false, onCloseAdjust }) {
+      const { api, showToast } = useAuth();
+      const [tab, setTab] = useState('raw');
+      const [raw, setRaw] = useState([]);
+      const [pkg, setPkg] = useState([]);
+      const [fg, setFg] = useState([]);
+      const [movements, setMovements] = useState([]);
+      const [showAdjust, setShowAdjust] = useState(initialShowAdjust);
+      const [search, setSearch] = useState('');
+
+      // Adjustment Form
+      const [adjForm, setAdjForm] = useState({
+        material_type: 'RAW_MATERIAL',
+        material_id: '',
+        quantity: 50,
+        movement_type: 'PURCHASE',
+        unit: 'kg',
+        notes: ''
+      });
+
+      const load = () => {
+        api.get('/api/inventory/raw-materials').then(r => setRaw(r.data)).catch(() => {});
+        api.get('/api/inventory/packaging-materials').then(r => setPkg(r.data)).catch(() => {});
+        api.get('/api/inventory/product-variants').then(r => setFg(r.data)).catch(() => {});
+        api.get('/api/inventory/movements').then(r => setMovements(r.data)).catch(() => {});
+      };
+
+      useEffect(load, []);
+
+      const handleAdjustSubmit = async (e) => {
+        e.preventDefault();
+        try {
+          await api.post('/api/inventory/adjust', adjForm);
+          showToast('Stock ledger updated successfully!');
+          setShowAdjust(false);
+          load();
+        } catch (err) {
+          showToast(err.response?.data?.error || 'Failed to update stock', 'error');
+        }
+      };
+
+      const tabs = [
+        { key: 'raw', label: '🌾 Raw Materials', data: raw, cols: ['code', 'name', 'unit', 'current_stock', 'reorder_level', 'weighted_avg_rate_paisa'] },
+        { key: 'pkg', label: '📦 Packaging Materials', data: pkg, cols: ['code', 'name', 'unit', 'current_stock', 'reorder_level', 'weighted_avg_rate_paisa'] },
+        { key: 'fg', label: '🍘 Finished Goods', data: fg, cols: ['sku', 'name', 'stock_unit', 'current_stock', 'reorder_level', 'selling_price_paisa'] },
+        { key: 'movements', label: '📜 Stock Ledger Movements', data: movements, isMovements: true }
+      ];
+
+      const activeTab = tabs.find(t => t.key === tab);
+
+      return (
+        <div className="space-y-6">
+          <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Inventory & Stock Ledger</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Real-time stock valuation, reorder thresholds & immutable movement audit trails</p>
+            </div>
+            <button onClick={() => setShowAdjust(true)}
+              className="bg-slate-800 hover:bg-slate-900 text-white font-semibold text-xs px-4 py-2.5 rounded-xl shadow transition flex items-center gap-2">
+              <span>📥</span> + Inward Stock / Audit Adjust
+            </button>
+          </div>
+
+          {/* Sub tabs */}
+          <div className="flex flex-wrap gap-2">
+            {tabs.map(t => (
+              <button key={t.key} onClick={() => setTab(t.key)}
+                className={`text-xs px-4 py-2 rounded-xl font-bold transition ${
+                  tab === t.key ? 'bg-orange-600 text-white shadow-sm' : 'bg-white hover:bg-gray-100 text-gray-600 border border-gray-200'
+                }`}>
+                {t.label}
+              </button>
+            ))}
+          </div>
+
+          {/* Main Table */}
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="overflow-x-auto">
+              {!activeTab.isMovements ? (
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                    <tr>
+                      <th className="px-5 py-3.5 text-left">Code / SKU</th>
+                      <th className="px-5 py-3.5 text-left">Item Name</th>
+                      <th className="px-5 py-3.5 text-left">Unit</th>
+                      <th className="px-5 py-3.5 text-right">Current Stock</th>
+                      <th className="px-5 py-3.5 text-right">Reorder Threshold</th>
+                      <th className="px-5 py-3.5 text-right">Unit Rate</th>
+                      <th className="px-5 py-3.5 text-center">Status</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-gray-700">
+                    {activeTab.data.map((row, i) => {
+                      const isLow = Number(row.current_stock) <= Number(row.reorder_level);
+                      return (
+                        <tr key={i} className="hover:bg-gray-50/70 transition">
+                          <td className="px-5 py-3.5 font-mono text-gray-500 font-medium">{row.code || row.sku}</td>
+                          <td className="px-5 py-3.5 font-bold text-gray-900">{row.name}</td>
+                          <td className="px-5 py-3.5 text-gray-500">{row.unit || row.stock_unit}</td>
+                          <td className="px-5 py-3.5 text-right font-extrabold text-sm">{row.current_stock}</td>
+                          <td className="px-5 py-3.5 text-right text-gray-400">{row.reorder_level}</td>
+                          <td className="px-5 py-3.5 text-right font-semibold">
+                            {fmtINR(row.weighted_avg_rate_paisa || row.selling_price_paisa)}
+                          </td>
+                          <td className="px-5 py-3.5 text-center">
+                            {isLow ? (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-rose-100 text-rose-800">
+                                ⚠️ Low Stock
+                              </span>
+                            ) : (
+                              <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-emerald-100 text-emerald-800">
+                                Healthy
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              ) : (
+                <table className="w-full text-xs">
+                  <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                    <tr>
+                      <th className="px-5 py-3.5 text-left">Time</th>
+                      <th className="px-5 py-3.5 text-left">Category</th>
+                      <th className="px-5 py-3.5 text-left">Item Name</th>
+                      <th className="px-5 py-3.5 text-center">Type</th>
+                      <th className="px-5 py-3.5 text-right">Quantity Change</th>
+                      <th className="px-5 py-3.5 text-left">Unit</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-gray-100 text-gray-700">
+                    {movements.map((m, i) => (
+                      <tr key={i} className="hover:bg-gray-50/70 transition">
+                        <td className="px-5 py-3 font-mono text-gray-400">{m.created_at?.slice(0, 19).replace('T', ' ')}</td>
+                        <td className="px-5 py-3 font-medium text-gray-500">{m.material_type}</td>
+                        <td className="px-5 py-3 font-bold text-gray-900">{m.item_name || 'Material #' + m.material_id}</td>
+                        <td className="px-5 py-3 text-center">
+                          <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                            m.movement_type === 'PRODUCTION_RECEIPT' || m.movement_type === 'PURCHASE' ? 'bg-emerald-100 text-emerald-800' :
+                            m.movement_type === 'PRODUCTION_ISSUE' || m.movement_type === 'DISPATCH' ? 'bg-rose-100 text-rose-800' : 'bg-gray-100 text-gray-800'
+                          }`}>
+                            {m.movement_type}
+                          </span>
+                        </td>
+                        <td className={`px-5 py-3 text-right font-black ${Number(m.quantity) >= 0 ? 'text-emerald-600' : 'text-rose-600'}`}>
+                          {Number(m.quantity) > 0 ? `+${m.quantity}` : m.quantity}
+                        </td>
+                        <td className="px-5 py-3 text-gray-500">{m.unit}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              )}
+            </div>
+          </div>
+
+          {/* STOCK INWARD / ADJUST MODAL */}
+          {showAdjust && (
+            <div className="fixed inset-0 z-50 bg-black/50 backdrop-blur-sm flex items-center justify-center p-4">
+              <div className="bg-white rounded-3xl shadow-2xl w-full max-w-md p-6">
+                <div className="flex justify-between items-center mb-4 pb-3 border-b border-gray-100">
+                  <h3 className="text-lg font-bold text-gray-900">Stock Inward / Adjustment</h3>
+                  <button onClick={() => setShowAdjust(false)} className="text-gray-400 hover:text-gray-600 text-xl font-bold">×</button>
+                </div>
+                <form onSubmit={handleAdjustSubmit} className="space-y-4">
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Material Category</label>
+                    <select className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                      value={adjForm.material_type}
+                      onChange={e => {
+                        const mType = e.target.value;
+                        setAdjForm({ ...adjForm, material_type: mType, material_id: '' });
+                      }}>
+                      <option value="RAW_MATERIAL">Raw Material (Flour, Oil, Spices)</option>
+                      <option value="PACKAGING">Packaging Material (Pouches, Cartons)</option>
+                      <option value="FINISHED">Finished Goods (Packets)</option>
+                    </select>
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-semibold text-gray-600 mb-1">Select Item</label>
+                    <select required className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                      value={adjForm.material_id}
+                      onChange={e => {
+                        const id = e.target.value;
+                        const list = adjForm.material_type === 'RAW_MATERIAL' ? raw : adjForm.material_type === 'PACKAGING' ? pkg : fg;
+                        const item = list.find(x => String(x.id) === String(id));
+                        setAdjForm({ ...adjForm, material_id: id, unit: item?.unit || item?.stock_unit || 'units' });
+                      }}>
+                      <option value="">Select item...</option>
+                      {(adjForm.material_type === 'RAW_MATERIAL' ? raw : adjForm.material_type === 'PACKAGING' ? pkg : fg).map(it => (
+                        <option key={it.id} value={it.id}>
+                          {it.name} (Current: {it.current_stock} {it.unit || it.stock_unit})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-3">
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Quantity Change</label>
+                      <input type="number" required step="any" className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs font-bold"
+                        value={adjForm.quantity} onChange={e => setAdjForm({ ...adjForm, quantity: e.target.value })} />
+                    </div>
+                    <div>
+                      <label className="block text-xs font-semibold text-gray-600 mb-1">Movement Reason</label>
+                      <select className="w-full border border-gray-300 rounded-xl px-3 py-2 text-xs"
+                        value={adjForm.movement_type} onChange={e => setAdjForm({ ...adjForm, movement_type: e.target.value })}>
+                        <option value="PURCHASE">Supplier Inward (+)</option>
+                        <option value="ADJUSTMENT">Physical Audit Count</option>
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="flex justify-end gap-2 pt-3">
+                    <button type="button" onClick={() => setShowAdjust(false)} className="px-4 py-2 border rounded-xl text-xs font-semibold text-gray-600 hover:bg-gray-100">
+                      Cancel
+                    </button>
+                    <button type="submit" className="px-5 py-2 bg-slate-800 hover:bg-slate-900 text-white rounded-xl text-xs font-bold shadow">
+                      Record Inward Stock
+                    </button>
+                  </div>
+                </form>
+              </div>
+            </div>
+          )}
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // CUSTOMERS PAGE
+    // ----------------------------------------------------
+    function CustomersPage() {
+      const { api } = useAuth();
+      const [customers, setCustomers] = useState([]);
+      const [search, setSearch] = useState('');
+
+      useEffect(() => {
+        api.get('/api/customers').then(r => setCustomers(r.data)).catch(() => {});
+      }, []);
+
+      const filtered = customers.filter(c =>
+        (c.name || '').toLowerCase().includes(search.toLowerCase()) ||
+        (c.code || '').toLowerCase().includes(search.toLowerCase())
+      );
+
+      return (
+        <div className="space-y-6">
+          <div className="flex justify-between items-center">
+            <div>
+              <h2 className="text-2xl font-bold text-gray-900">Retailers & Distributors</h2>
+              <p className="text-xs text-gray-500 mt-0.5">Customer network, state tax classifications and credit ceilings</p>
+            </div>
+          </div>
+
+          <div className="bg-white p-4 rounded-2xl shadow-sm border border-gray-100">
+            <input type="text" placeholder="Search customer by name or code..."
+              className="w-full md:w-80 text-xs px-3.5 py-2 border border-gray-200 rounded-xl outline-none focus:ring-2 focus:ring-orange-500"
+              value={search} onChange={e => setSearch(e.target.value)} />
+          </div>
+
+          <div className="bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-gray-50 text-gray-600 font-semibold border-b border-gray-100">
+                  <tr>
+                    <th className="px-5 py-3.5 text-left">Code</th>
+                    <th className="px-5 py-3.5 text-left">Customer Name</th>
+                    <th className="px-5 py-3.5 text-left">Type</th>
+                    <th className="px-5 py-3.5 text-left">State</th>
+                    <th className="px-5 py-3.5 text-left">GSTIN</th>
+                    <th className="px-5 py-3.5 text-right">Credit Ceiling</th>
+                    <th className="px-5 py-3.5 text-left">Phone</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-gray-100 text-gray-700">
+                  {filtered.map(c => (
+                    <tr key={c.id} className="hover:bg-gray-50/70 transition">
+                      <td className="px-5 py-3.5 font-mono font-medium text-orange-600">{c.code}</td>
+                      <td className="px-5 py-3.5 font-bold text-gray-900">{c.name}</td>
+                      <td className="px-5 py-3.5">
+                        <span className="px-2.5 py-0.5 rounded-full text-[10px] font-semibold bg-gray-100 text-gray-700">
+                          {c.customer_type}
+                        </span>
+                      </td>
+                      <td className="px-5 py-3.5 text-gray-600">{c.state}</td>
+                      <td className="px-5 py-3.5 font-mono text-[11px] text-gray-500">{c.gstin}</td>
+                      <td className="px-5 py-3.5 text-right font-extrabold text-emerald-700">{fmtINR(c.credit_limit_paisa)}</td>
+                      <td className="px-5 py-3.5 text-gray-500">{c.phone}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // USERS PAGE
+    // ----------------------------------------------------
+    function UsersPage() {
+      const { api } = useAuth();
+      const [users, setUsers] = useState([]);
+
+      useEffect(() => {
+        api.get('/api/users').then(r => setUsers(r.data)).catch(() => {});
+      }, []);
+
+      return (
+        <div className="space-y-6">
+          <div>
+            <h2 className="text-2xl font-bold text-gray-900">System Users & Roles</h2>
+            <p className="text-xs text-gray-500 mt-0.5">Role-based access matrix across sales, factory floor, audit, and ownership</p>
+          </div>
+
+          <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+            {users.map(u => (
+              <div key={u.id} className="bg-white p-5 rounded-2xl shadow-sm border border-gray-100 flex items-start gap-4">
+                <div className="w-12 h-12 rounded-2xl bg-orange-100 text-orange-600 flex items-center justify-center font-bold text-lg">
+                  {u.name.charAt(0)}
+                </div>
+                <div className="flex-1">
+                  <h4 className="font-bold text-sm text-gray-900">{u.name}</h4>
+                  <p className="text-xs text-gray-500 font-mono mt-0.5">{u.email}</p>
+                  <div className="mt-2 flex items-center justify-between">
+                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold bg-orange-50 text-orange-700 border border-orange-200">
+                      {u.role}
+                    </span>
+                    <span className="text-[11px] text-gray-400">{u.phone}</span>
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </div>
+      );
+    }
+
+    // ----------------------------------------------------
+    // MAIN APP SHELL
+    // ----------------------------------------------------
+    function App() {
+      const { token, user, logout } = useAuth();
+      const [page, setPage] = useState('dashboard');
+
+      // Trigger modals from dashboard
+      const [quickOpenOrder, setQuickOpenOrder] = useState(false);
+      const [quickOpenProduction, setQuickOpenProduction] = useState(false);
+      const [quickOpenStockAdjust, setQuickOpenStockAdjust] = useState(false);
+
+      if (!token) return <LoginPage />;
+
+      const navItems = [
+        { key: 'dashboard', label: 'Dashboard', icon: '📊' },
+        { key: 'orders', label: 'Sales Orders', icon: '📦' },
+        { key: 'production', label: 'Production Runs', icon: '⚙️' },
+        { key: 'invoices', label: 'GST Invoices', icon: '🧾' },
+        { key: 'inventory', label: 'Inventory & BOM', icon: '🌾' },
+        { key: 'customers', label: 'Retailers & Buyers', icon: '👥' },
+        { key: 'users', label: 'Users & RBAC', icon: '👤' },
+      ];
+
+      return (
+        <div className="min-h-screen flex bg-slate-50">
+          <ToastNotification />
+
+          {/* Left Sidebar */}
+          <aside className="w-64 bg-slate-900 text-white flex flex-col shrink-0 shadow-xl">
+            <div className="p-6 border-b border-slate-800 flex items-center gap-3">
+              <div className="w-10 h-10 rounded-xl bg-gradient-to-tr from-orange-500 to-amber-500 flex items-center justify-center text-xl shadow-md">
+                🏭
+              </div>
+              <div>
+                <h1 className="text-base font-extrabold text-white tracking-wide">Madurai Foods</h1>
+                <p className="text-[10px] text-orange-400 font-semibold uppercase tracking-wider">Enterprise ERP</p>
+              </div>
+            </div>
+
+            <nav className="flex-1 py-4 px-3 space-y-1">
+              {navItems.map(n => (
+                <button key={n.key} onClick={() => setPage(n.key)}
+                  className={`w-full text-left px-4 py-2.5 rounded-xl flex items-center gap-3 text-xs font-semibold transition ${
+                    page === n.key ? 'bg-orange-600 text-white shadow-md' : 'text-slate-400 hover:text-white hover:bg-slate-800/60'
+                  }`}>
+                  <span className="text-base">{n.icon}</span>
+                  <span>{n.label}</span>
+                </button>
+              ))}
+            </nav>
+
+            {/* Profile footer */}
+            <div className="p-4 border-t border-slate-800 bg-slate-950/40">
+              <div className="flex items-center justify-between">
+                <div className="truncate">
+                  <p className="text-xs font-bold text-slate-200 truncate">{user?.email}</p>
+                  <span className="inline-block mt-0.5 px-2 py-0.5 rounded-md text-[9px] font-bold uppercase tracking-wider bg-orange-950 text-orange-400 border border-orange-800/40">
+                    {user?.role}
+                  </span>
+                </div>
+                <button onClick={logout} title="Sign Out" className="p-2 text-slate-400 hover:text-rose-400 transition">
+                  🚪
+                </button>
+              </div>
+            </div>
+          </aside>
+
+          {/* Main Workspace Area */}
+          <main className="flex-1 p-8 overflow-y-auto max-h-screen">
+            {page === 'dashboard' && (
+              <Dashboard
+                onNavigate={setPage}
+                onOpenNewOrder={() => { setPage('orders'); }}
+                onOpenProduction={() => { setPage('production'); }}
+                onOpenStockAdjust={() => { setPage('inventory'); }}
+              />
+            )}
+            {page === 'orders' && <OrdersPage />}
+            {page === 'production' && <ProductionPage />}
+            {page === 'invoices' && <InvoicesPage />}
+            {page === 'inventory' && <InventoryPage />}
+            {page === 'customers' && <CustomersPage />}
+            {page === 'users' && <UsersPage />}
+          </main>
+        </div>
+      );
+    }
+
+    ReactDOM.createRoot(document.getElementById('root')).render(
+      <AuthProvider><App /></AuthProvider>
+    );
+  </script>
+</body>
+</html>

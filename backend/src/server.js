@@ -90,7 +90,7 @@ async function start() {
   try {
     await runMigrations();
     await seedDatabase();
-    app.listen(PORT, () => {
+    app.listen(PORT, "0.0.0.0", () => {
       console.log(`Server listening on http://localhost:${PORT}`);
     });
   } catch (err) {
